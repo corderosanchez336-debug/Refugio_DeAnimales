@@ -1,7 +1,7 @@
 import datetime
 import io
 import pandas as pd
-import pymysql
+import psycopg2
 import streamlit as st
 from PIL import Image
 

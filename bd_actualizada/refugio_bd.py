@@ -1,9 +1,34 @@
 import datetime
 import io
+
 import pandas as pd
 import psycopg2
 import streamlit as st
 from PIL import Image
+
+from auth import registrar_usuario, verificar_usuario
+from citas import (
+    ESTADOS_CITA,
+    actualizar_estado_cita,
+    agendar_cita,
+    cancelar_cita,
+    horarios_disponibles,
+    obtener_citas,
+    obtener_mascotas_para_cita,
+)
+from conexion import (
+    DB_HOST,
+    DB_NAME,
+    DB_PORT,
+    establecer_conexion,
+    establecer_conexion_app,
+)
+from donantes import (
+    guardar_donante_completo,
+    obtener_columnas_donante,
+    obtener_totales_donantes,
+)
+
 
 def procesar_foto(archivo_subido):
     """Convierte un archivo subido en Streamlit a bytes para columna BLOB."""
@@ -51,30 +76,6 @@ def calcular_edad_desde_anio(anio_nacimiento):
     if edad == 0:
         return "Menos de 1 año"
     return f"{edad} {'año' if edad == 1 else 'años'}"
-
-
-from auth import registrar_usuario, verificar_usuario
-from citas import (
-    ESTADOS_CITA,
-    actualizar_estado_cita,
-    agendar_cita,
-    cancelar_cita,
-    horarios_disponibles,
-    obtener_citas,
-    obtener_mascotas_para_cita,
-)
-from conexion import (
-    DB_HOST,
-    DB_NAME,
-    DB_PORT,
-    establecer_conexion,
-    establecer_conexion_app,
-)
-from donantes import (
-    guardar_donante_completo,
-    obtener_columnas_donante,
-    obtener_totales_donantes,
-)
 from historial import consultar_historial, registrar_atencion
 from mascotas import (
     actualizar_estado_salud,

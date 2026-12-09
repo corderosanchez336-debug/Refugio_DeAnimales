@@ -442,6 +442,116 @@ else:
                     st.success(
                         f"¡Registro exitoso! '{nombre.strip()}' se guardó en la base de datos."
                     )
+    # Menú principal disponible después de iniciar sesión.
+    if st.sidebar.button("Cerrar sesión", use_container_width=True):
+        st.session_state.autenticado = False
+        st.session_state.usuario = ""
+        st.session_state.contrasena = ""
+        st.session_state.rol = ""
+        st.session_state.confirmar_eliminacion_id = None
+        st.session_state.mensaje_flash = None
+        st.rerun()
+
+    es_admin = st.session_state.rol == "admin"
+    st.sidebar.markdown(
+        f"👤 **Usuario activo:** `{st.session_state.usuario}` "
+        f"({'Administrador' if es_admin else 'Usuario'})"
+    )
+    st.title("🐶 Sistema de Gestión - Refugio de Animales 🐾")
+    opciones_menu = (
+        [
+            "Registrar Mascota",
+            "Consultar Mascotas",
+            "Editar / Eliminar",
+            "Solicitudes de Adopción",
+            "Historial Médico",
+            "Carnet Digital",
+            "Donantes",
+            "Padrinos",
+            "Citas",
+        ]
+        if es_admin
+        # Usuarios registrados: solo estas opciones (el resto no se muestra).
+        else ["Consultar Mascotas", "Solicitudes de Adopción", "Carnet Digital", "Citas"]
+    )
+    menu = st.sidebar.selectbox("Menú de opciones", opciones_menu)
+
+    if st.session_state.mensaje_flash:
+        tipo_flash, texto_flash = st.session_state.mensaje_flash
+        if hasattr(st, tipo_flash):
+            getattr(st, tipo_flash)(texto_flash)
+        else:
+            st.info(texto_flash)
+        st.session_state.mensaje_flash = None
+
+    anio_actual = datetime.date.today().year
+
+    # Formulario para crear un registro de mascota con catálogos, año de nacimiento y foto.
+    if menu == "Registrar Mascota":
+        st.subheader("📄 Registrar una nueva mascota")
+        ok_cat, catalogos = ejecutar_bd(obtener_catalogos, "No se pudieron cargar los catálogos")
+        especies_cat, razas_por_esp, estados_cat = catalogos if ok_cat else (
+            ["PERRO", "GATO", "OTRO"],
+            {"PERRO": ["Mestizo"], "GATO": ["Mestizo"], "OTRO": ["Mestizo"]},
+            ["DISPONIBLE", "EN PROCESO", "ADOPTADO", "NO DISPONIBLE"],
+        )
+
+        # Selector fuera del form para que la raza cambie según la especie elegida.
+        col_esp, col_esp_extra = st.columns(2)
+        especie_sel = col_esp.selectbox("Especie (catálogo)", especies_cat)
+        razas_disponibles = list(dict.fromkeys(razas_por_esp.get(especie_sel, ["Mestizo"]) + ["Mestizo"]))
+
+        with st.form("form_registro_mascota"):
+            col_izq, col_der = st.columns([1.5, 1])
+
+            with col_izq:
+                nombre = st.text_input("Nombre de la mascota")
+                c1, c2 = st.columns(2)
+                raza = c1.selectbox("Raza (catálogo)", razas_disponibles)
+                anio_nacimiento = c2.number_input(
+                    "Año de nacimiento",
+                    min_value=anio_actual - 25,
+                    max_value=anio_actual,
+                    value=anio_actual - 1,
+                    step=1,
+                )
+                estado_salud = st.text_input("Estado de salud", value="En evaluación")
+                estado_adopcion = st.selectbox("Estado de adopción (catálogo)", estados_cat)
+
+            with col_der:
+                foto_archivo = st.file_uploader(
+                    "Fotografía de la mascota",
+                    type=["jpg", "jpeg", "png"],
+                )
+                if foto_archivo:
+                    st.image(foto_archivo, caption="Vista previa", use_container_width=True)
+
+            submit_button = st.form_submit_button("Guardar registro", use_container_width=True)
+
+        if submit_button:
+            if not nombre.strip():
+                st.warning("Por favor, ingresa el nombre de la mascota.")
+            else:
+                foto_bytes = procesar_foto(foto_archivo)
+                ok_r, _ = ejecutar_bd(
+                    lambda c: registrar_mascota(
+                        c,
+                        (
+                            nombre.strip(),
+                            especie_sel,
+                            raza,
+                            int(anio_nacimiento),
+                            estado_salud.strip(),
+                            estado_adopcion,
+                            foto_bytes,
+                        ),
+                    ),
+                    "No se pudo guardar la mascota",
+                )
+                if ok_r:
+                    st.success(
+                        f"¡Registro exitoso! '{nombre.strip()}' se guardó en la base de datos."
+                    )
 
 # Pantalla de acceso: valida las credenciales antes de mostrar el sistema.
 if not st.session_state.get("autenticado", False):

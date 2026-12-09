@@ -1,9 +1,8 @@
-
-import pymysql
+import psycopg2
 
 
 def _existe_relacion(conexion, nombre_relacion):
-    """Verifica si existe una tabla o vista en el base de datos actual (MariaDB)."""
+    """Verifica si existe una tabla o vista en el esquema public de PostgreSQL."""
     with conexion.cursor() as cursor:
         cursor.execute(
             """
@@ -32,6 +31,8 @@ def _obtener_columnas_public(conexion, nombre_tabla):
             (nombre_tabla,),
         )
         return [fila[0] for fila in cursor.fetchall()]
+
+
 def _calcular_respaldo_donaciones(conexion):
     with conexion.cursor() as cursor:
         if not _existe_relacion(conexion, "donaciones"):
@@ -71,7 +72,7 @@ def obtener_totales_donantes(conexion):
                 """
             )
             return cursor.fetchall()
-        except pymysql.MySQLError:
+        except psycopg2.Error:
             conexion.rollback()
             return _calcular_respaldo_donaciones(conexion)
 
@@ -162,10 +163,12 @@ def guardar_donante_completo(
                 f"""
                 INSERT INTO donantes ({cols_texto})
                 VALUES ({placeholders})
+                RETURNING donante_id
                 """,
                 tuple(valores_sql),
             )
-            donante_id = cursor.lastrowid
+            fila = cursor.fetchone()
+            donante_id = fila[0] if fila else None
             if not donante_id:
                 raise RuntimeError("No se pudo obtener el ID del donante registrado.")
 

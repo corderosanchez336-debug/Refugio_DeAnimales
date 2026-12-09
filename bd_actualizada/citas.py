@@ -1,7 +1,7 @@
 """Citas para visitar y conocer a una mascota del refugio."""
 import datetime
 
-import pymysql
+import psycopg2
 
 ESTADOS_CITA = ["PENDIENTE", "CONFIRMADA", "CANCELADA"]
 
@@ -50,13 +50,15 @@ def agendar_cita(conexion, solicitante, mascota_id, fecha_hora, motivo):
                 """
                 INSERT INTO citas (solicitante, mascota_id, fecha_hora, motivo)
                 VALUES (%s, %s, %s, %s)
+                RETURNING cita_id
                 """,
                 (solicitante, mascota_id, fecha_hora, (motivo or "").strip() or None),
             )
-            nuevo_id = cursor.lastrowid
+            fila = cursor.fetchone()
+            nuevo_id = fila[0] if fila else None
             conexion.commit()
             return nuevo_id
-        except (ValueError, pymysql.MySQLError):
+        except (ValueError, psycopg2.Error):
             conexion.rollback()
             raise
 

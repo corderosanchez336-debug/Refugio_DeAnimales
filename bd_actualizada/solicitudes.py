@@ -1,4 +1,4 @@
-import pymysql
+import psycopg2
 
 
 def obtener_ids_adoptantes(conexion):
@@ -28,7 +28,7 @@ def registrar_solicitud(conexion, adoptante_id, mascota_id):
             )
             conexion.commit()
             return "Solicitud registrada correctamente."
-        except pymysql.MySQLError:
+        except psycopg2.Error:
             conexion.rollback()
             raise
 
@@ -47,8 +47,8 @@ def obtener_solicitudes(conexion):
 
 
 def actualizar_estado_solicitud(conexion, solicitud_id, nuevo_estado):
-    # El UPDATE activa el trigger trg_sincronizar_estado_adopcion, que
-    # sincroniza el estado_adopcion de la mascota en MariaDB
+    # El UPDATE activa el trigger de sincronización de estado_adopcion
+    # en PostgreSQL / Supabase
     estado_limpio = str(nuevo_estado).strip().upper().replace(" ", "_")
     with conexion.cursor() as cursor:
         try:
@@ -63,6 +63,6 @@ def actualizar_estado_solicitud(conexion, solicitud_id, nuevo_estado):
             filas = cursor.rowcount
             conexion.commit()
             return filas
-        except pymysql.MySQLError:
+        except psycopg2.Error:
             conexion.rollback()
             raise

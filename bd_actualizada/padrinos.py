@@ -1,8 +1,8 @@
-import pymysql
+import psycopg2
 
 
 def _existe_relacion(conexion, nombre_relacion):
-    """Verifica si existe una tabla o vista en el base de datos actual (MariaDB)."""
+    """Verifica si existe una tabla o vista en el esquema public de PostgreSQL."""
     with conexion.cursor() as cursor:
         cursor.execute(
             """
@@ -18,7 +18,7 @@ def _existe_relacion(conexion, nombre_relacion):
 
 
 def _obtener_columnas_public(conexion, nombre_tabla):
-    """Devuelve nombres de columnas de una tabla en el base de datos actual."""
+    """Devuelve nombres de columnas de una tabla en el esquema public."""
     with conexion.cursor() as cursor:
         cursor.execute(
             """
@@ -125,12 +125,13 @@ def registrar_padrino(
                     estatus
                 )
                 VALUES (%s, %s, %s, CURRENT_DATE, %s)
+                RETURNING padrino_id
                 """,
                 (int(donante_id), int(mascota_id), monto_val, estatus_limpio),
             )
-            nuevo_id = cursor.lastrowid
+            fila = cursor.fetchone()
             conexion.commit()
-            return nuevo_id
+            return fila[0] if fila else None
         except Exception:
             conexion.rollback()
             raise

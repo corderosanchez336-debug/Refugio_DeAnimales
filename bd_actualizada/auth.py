@@ -1,14 +1,13 @@
 """Registro e inicio de sesión de usuarios de la aplicación (rol 'usuario').
 
 Las contraseñas se guardan cifradas (PBKDF2-SHA256 con sal), nunca en texto plano.
-El administrador sigue entrando con su usuario de MariaDB, como antes.
 """
 import hashlib
 import hmac
 import os
 import re
 
-import pymysql
+import psycopg2
 
 from conexion import establecer_conexion_app
 
@@ -35,10 +34,10 @@ def _verificar(contrasena, guardado):
 
 def registrar_usuario(nombre_usuario, contrasena):
     """Crea una cuenta con rol 'usuario'. Devuelve (ok, mensaje)."""
-    nombre_usuario = nombre_usuario.strip()
+    nombre_usuario = (nombre_usuario or "").strip()
     if not PATRON_USUARIO.match(nombre_usuario):
         return False, "El usuario debe tener de 4 a 30 caracteres (letras, números, _ . -)."
-    if len(contrasena) < 8:
+    if len(contrasena or "") < 8:
         return False, "La contraseña debe tener al menos 8 caracteres."
 
     conexion = None
@@ -52,11 +51,11 @@ def registrar_usuario(nombre_usuario, contrasena):
             )
         conexion.commit()
         return True, "Cuenta creada. Ya puedes iniciar sesión."
-    except pymysql.err.IntegrityError:
+    except psycopg2.IntegrityError:
         if conexion:
             conexion.rollback()
         return False, "Ese nombre de usuario ya existe. Elige otro."
-    except pymysql.MySQLError as error:
+    except psycopg2.Error as error:
         if conexion:
             conexion.rollback()
         return False, f"No se pudo crear la cuenta: {error}"
@@ -67,17 +66,17 @@ def registrar_usuario(nombre_usuario, contrasena):
 
 def verificar_usuario(nombre_usuario, contrasena):
     """Devuelve (True, rol) si las credenciales son válidas; (False, None) si no.
-    Lanza pymysql.MySQLError si la base no está disponible."""
+    Lanza psycopg2.Error si la base no está disponible."""
     conexion = None
     try:
         conexion = establecer_conexion_app()
         with conexion.cursor() as cursor:
             cursor.execute(
                 "SELECT contrasena_hash, rol FROM usuarios_app WHERE nombre_usuario = %s",
-                (nombre_usuario.strip(),),
+                ((nombre_usuario or "").strip(),),
             )
             fila = cursor.fetchone()
-        if fila and _verificar(contrasena, fila[0]):
+        if fila and _verificar(contrasena or "", fila[0]):
             return True, fila[1]
         return False, None
     finally:

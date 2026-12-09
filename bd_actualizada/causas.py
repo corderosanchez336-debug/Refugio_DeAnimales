@@ -1,4 +1,5 @@
-import pymysql
+import psycopg2
+from psycopg2 import extras
 
 
 def _existe_relacion(conexion, nombre_relacion):
@@ -15,8 +16,10 @@ def _existe_relacion(conexion, nombre_relacion):
             (nombre_relacion,),
         )
         return cursor.fetchone() is not None
+
+
 def _obtener_columnas_public(conexion, nombre_tabla):
-    """Devuelve nombres de columnas de una tabla en el base de datos actual."""
+    """Devuelve nombres de columnas de una tabla en el esquema public."""
     with conexion.cursor() as cursor:
         cursor.execute(
             """
@@ -97,9 +100,10 @@ def registrar_causa(conexion, nombre, meta_financiera, monto_acumulado=0.0):
                 fecha_cierre
             )
             VALUES (%s, %s, %s, %s, CURRENT_DATE, NULL)
+            RETURNING causa_id
             """,
             (nombre_limpio, None, meta_val, acumulado_val),
         )
-        nuevo_id = cursor.lastrowid
+        fila = cursor.fetchone()
         conexion.commit()
-        return nuevo_id
+        return fila[0] if fila else None

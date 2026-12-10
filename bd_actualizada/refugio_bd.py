@@ -1,9 +1,61 @@
 import datetime
 import io
+
 import pandas as pd
 import psycopg2
 import streamlit as st
 from PIL import Image
+
+from auth import registrar_usuario, verificar_usuario
+from causas import (
+    obtener_avance_causas,
+    obtener_causas_disponibles,
+    registrar_causa,
+)
+from citas import (
+    ESTADOS_CITA,
+    actualizar_estado_cita,
+    agendar_cita,
+    cancelar_cita,
+    horarios_disponibles,
+    obtener_citas,
+    obtener_mascotas_para_cita,
+)
+from conexion import (
+    DB_HOST,
+    DB_NAME,
+    DB_PORT,
+    establecer_conexion,
+    establecer_conexion_app,
+)
+from donantes import (
+    guardar_donante_completo,
+    obtener_columnas_donante,
+    obtener_registro_donaciones,
+    obtener_totales_donantes,
+)
+from historial import consultar_historial, registrar_atencion
+from mascotas import (
+    actualizar_estado_salud,
+    actualizar_mascota,
+    eliminar_mascota,
+    obtener_mascotas,
+    obtener_mascotas_para_editar,
+    registrar_mascota,
+)
+from padrinos import (
+    obtener_donantes_para_padrino,
+    obtener_mascotas_para_padrino,
+    obtener_padrinos_activos,
+    registrar_padrino,
+)
+from solicitudes import (
+    actualizar_estado_solicitud,
+    obtener_ids_adoptantes,
+    obtener_solicitudes,
+    registrar_solicitud,
+)
+
 
 def procesar_foto(archivo_subido):
     """Convierte un archivo subido en Streamlit a bytes para columna BLOB."""
@@ -52,61 +104,6 @@ def calcular_edad_desde_anio(anio_nacimiento):
         return "Menos de 1 año"
     return f"{edad} {'año' if edad == 1 else 'años'}"
 
-
-from auth import registrar_usuario, verificar_usuario
-from citas import (
-    ESTADOS_CITA,
-    actualizar_estado_cita,
-    agendar_cita,
-    cancelar_cita,
-    horarios_disponibles,
-    obtener_citas,
-    obtener_mascotas_para_cita,
-)
-from conexion import (
-    DB_HOST,
-    DB_NAME,
-    DB_PORT,
-    establecer_conexion,
-    establecer_conexion_app,
-)
-from donantes import (
-    guardar_donante_completo,
-    obtener_columnas_donante,
-    obtener_totales_donantes,
-)
-from historial import consultar_historial, registrar_atencion
-from mascotas import (
-    actualizar_estado_salud,
-    actualizar_mascota,
-    eliminar_mascota,
-    obtener_mascotas,
-    obtener_mascotas_para_editar,
-    registrar_mascota,
-)
-from solicitudes import (
-    actualizar_estado_solicitud,
-    obtener_ids_adoptantes,
-    obtener_solicitudes,
-    registrar_solicitud,
-)
-from causas import (
-    obtener_avance_causas,
-    obtener_causas_disponibles,
-    registrar_causa,
-)
-from padrinos import (
-    obtener_donantes_para_padrino,
-    obtener_mascotas_para_padrino,
-    obtener_padrinos_activos,
-    registrar_padrino,
-)
-from donantes import (
-    obtener_totales_donantes,
-    obtener_columnas_donante,
-    obtener_registro_donaciones,
-    guardar_donante_completo,
-)
 
 # Configura el aspecto inicial de la página de Streamlit.
 st.set_page_config(
@@ -201,18 +198,24 @@ def ejecutar_bd(accion, contexto):
             )
         else:
             conexion = establecer_conexion_app()
-        return True, accion(conexion)
+        resultado = accion(conexion)
+        return True, resultado
     except psycopg2.Error as error:
         if conexion:
-            conexion.rollback()
+            try:
+                conexion.rollback()
+            except Exception:
+                pass
         mostrar_error_conexion(error, contexto)
         return False, None
     finally:
         if conexion:
-            conexion.close()
+            try:
+                conexion.close()
+            except Exception:
+                pass
 
 
-# Obtiene catálogos desde PostgreSQL (con respaldo automático si aún no existen).
 # Obtiene catálogos desde PostgreSQL (con respaldo automático si aún no existen).
 def obtener_catalogos(conexion):
     especies_default = ["PERRO", "GATO", "OTRO"]
@@ -279,10 +282,14 @@ if not st.session_state.autenticado:
                 "Usuarios registrados: su usuario y contraseña. "
                 "Administrador: credenciales de PostgreSQL / Supabase."
             )
-            with st.form("form_login"):
-                usuario_input = st.text_input("Usuario")
-                contrasena_input = st.text_input("Contraseña", type="password")
-                submit_login = st.form_submit_button("Iniciar sesión", use_container_width=True)
+            with st.form("form_login", clear_on_submit=False):
+                usuario_input = st.text_input("Usuario", key="login_usuario")
+                contrasena_input = st.text_input(
+                    "Contraseña", type="password", key="login_contrasena"
+                )
+                submit_login = st.form_submit_button(
+                    "Iniciar sesión", use_container_width=True
+                )
 
             if submit_login:
                 if not usuario_input.strip() or not contrasena_input:
@@ -290,24 +297,36 @@ if not st.session_state.autenticado:
                 else:
                     usuario_limpio = usuario_input.strip()
                     rol_detectado = None
+                    error_conexion = False
+
                     # 1) Cuenta creada desde la página (rol 'usuario').
                     try:
-                        valido, rol_cuenta = verificar_usuario(usuario_limpio, contrasena_input)
+                        valido, rol_cuenta = verificar_usuario(
+                            usuario_limpio, contrasena_input
+                        )
                         if valido:
                             rol_detectado = rol_cuenta
                     except psycopg2.Error:
                         pass
+
                     # 2) Administrador: credenciales directas de PostgreSQL / Supabase.
                     if rol_detectado is None:
                         conexion = None
                         try:
-                            conexion = establecer_conexion(usuario_limpio, contrasena_input)
+                            conexion = establecer_conexion(
+                                usuario_limpio, contrasena_input
+                            )
                             rol_detectado = "admin"
                         except psycopg2.Error as error:
+                            error_conexion = True
                             mostrar_error_conexion(error, "No se pudo iniciar sesión")
                         finally:
                             if conexion:
-                                conexion.close()
+                                try:
+                                    conexion.close()
+                                except Exception:
+                                    pass
+
                     if rol_detectado:
                         st.session_state.autenticado = True
                         st.session_state.usuario = usuario_limpio
@@ -316,14 +335,27 @@ if not st.session_state.autenticado:
                             contrasena_input if rol_detectado == "admin" else ""
                         )
                         st.rerun()
+                    elif not error_conexion:
+                        st.error("Usuario o contraseña incorrectos.")
 
         with tab_registro:
-            st.caption("Cualquier persona puede crear una cuenta. Tendrás acceso limitado.")
-            with st.form("form_registro"):
-                nuevo_usuario = st.text_input("Nuevo usuario")
-                nueva_contrasena = st.text_input("Contraseña (mínimo 8 caracteres)", type="password")
-                confirmar = st.text_input("Confirmar contraseña", type="password")
-                submit_registro = st.form_submit_button("Crear cuenta", use_container_width=True)
+            st.caption(
+                "Cualquier persona puede crear una cuenta. Tendrás acceso limitado."
+            )
+            with st.form("form_registro", clear_on_submit=False):
+                nuevo_usuario = st.text_input("Nuevo usuario", key="reg_usuario")
+                nueva_contrasena = st.text_input(
+                    "Contraseña (mínimo 8 caracteres)",
+                    type="password",
+                    key="reg_contrasena",
+                )
+                confirmar = st.text_input(
+                    "Confirmar contraseña", type="password", key="reg_confirmar"
+                )
+                submit_registro = st.form_submit_button(
+                    "Crear cuenta", use_container_width=True
+                )
+
             if submit_registro:
                 if nueva_contrasena != confirmar:
                     st.warning("Las contraseñas no coinciden.")
@@ -378,7 +410,9 @@ else:
     # Formulario para crear un registro de mascota con catálogos, año de nacimiento y foto.
     if menu == "Registrar Mascota":
         st.subheader("📄 Registrar una nueva mascota")
-        ok_cat, catalogos = ejecutar_bd(obtener_catalogos, "No se pudieron cargar los catálogos")
+        ok_cat, catalogos = ejecutar_bd(
+            obtener_catalogos, "No se pudieron cargar los catálogos"
+        )
         especies_cat, razas_por_esp, estados_cat = catalogos if ok_cat else (
             ["PERRO", "GATO", "OTRO"],
             {"PERRO": ["Mestizo"], "GATO": ["Mestizo"], "OTRO": ["Mestizo"]},
@@ -388,7 +422,9 @@ else:
         # Selector fuera del form para que la raza cambie según la especie elegida.
         col_esp, col_esp_extra = st.columns(2)
         especie_sel = col_esp.selectbox("Especie (catálogo)", especies_cat)
-        razas_disponibles = list(dict.fromkeys(razas_por_esp.get(especie_sel, ["Mestizo"]) + ["Mestizo"]))
+        razas_disponibles = list(
+            dict.fromkeys(razas_por_esp.get(especie_sel, ["Mestizo"]) + ["Mestizo"])
+        )
 
         with st.form("form_registro_mascota"):
             col_izq, col_der = st.columns([1.5, 1])
@@ -405,7 +441,9 @@ else:
                     step=1,
                 )
                 estado_salud = st.text_input("Estado de salud", value="En evaluación")
-                estado_adopcion = st.selectbox("Estado de adopción (catálogo)", estados_cat)
+                estado_adopcion = st.selectbox(
+                    "Estado de adopción (catálogo)", estados_cat
+                )
 
             with col_der:
                 foto_archivo = st.file_uploader(
@@ -413,186 +451,13 @@ else:
                     type=["jpg", "jpeg", "png"],
                 )
                 if foto_archivo:
-                    st.image(foto_archivo, caption="Vista previa", use_container_width=True)
-
-            submit_button = st.form_submit_button("Guardar registro", use_container_width=True)
-
-        if submit_button:
-            if not nombre.strip():
-                st.warning("Por favor, ingresa el nombre de la mascota.")
-            else:
-                foto_bytes = procesar_foto(foto_archivo)
-                ok_r, _ = ejecutar_bd(
-                    lambda c: registrar_mascota(
-                        c,
-                        (
-                            nombre.strip(),
-                            especie_sel,
-                            raza,
-                            int(anio_nacimiento),
-                            estado_salud.strip(),
-                            estado_adopcion,
-                            foto_bytes,
-                        ),
-                    ),
-                    "No se pudo guardar la mascota",
-                )
-                if ok_r:
-                    st.success(
-                        f"¡Registro exitoso! '{nombre.strip()}' se guardó en la base de datos."
+                    st.image(
+                        foto_archivo, caption="Vista previa", use_container_width=True
                     )
 
-# Pantalla de acceso: valida las credenciales antes de mostrar el sistema.
-if not st.session_state.autenticado:
-    _, col_centro, _ = st.columns([1, 1.3, 1])
-    with col_centro:
-        st.markdown("<br>", unsafe_allow_html=True)
-        st.title("Autenticación - refugio_bd🔐")
-
-        tab_login, tab_registro = st.tabs(["Iniciar sesión", "Crear cuenta"])
-
-        with tab_login:
-            st.caption(
-                "Usuarios registrados: su usuario y contraseña. "
-                "Administrador: su usuario de MariaDB."
+            submit_button = st.form_submit_button(
+                "Guardar registro", use_container_width=True
             )
-            with st.form("form_login"):
-                usuario_input = st.text_input("Usuario")
-                contrasena_input = st.text_input("Contraseña", type="password")
-                submit_login = st.form_submit_button("Iniciar sesión", use_container_width=True)
-
-            if submit_login:
-                if not usuario_input.strip() or not contrasena_input:
-                    st.warning("Los campos no pueden estar vacíos.")
-                else:
-                    usuario_limpio = usuario_input.strip()
-                    rol_detectado = None
-                    # 1) Cuenta creada desde la página (rol 'usuario').
-                    try:
-                        valido, rol_cuenta = verificar_usuario(usuario_limpio, contrasena_input)
-                        if valido:
-                            rol_detectado = rol_cuenta
-                    except pymysql.MySQLError:
-                        pass  # Si falla, se intenta el acceso de administrador.
-                    # 2) Administrador: usuario real de MariaDB.
-                    if rol_detectado is None:
-                        conexion = None
-                        try:
-                            conexion = establecer_conexion(usuario_limpio, contrasena_input)
-                            rol_detectado = "admin"
-                        except pymysql.MySQLError as error:
-                            mostrar_error_conexion(error, "No se pudo iniciar sesión")
-                        finally:
-                            if conexion:
-                                conexion.close()
-                    if rol_detectado:
-                        st.session_state.autenticado = True
-                        st.session_state.usuario = usuario_limpio
-                        st.session_state.rol = rol_detectado
-                        st.session_state.contrasena = (
-                            contrasena_input if rol_detectado == "admin" else ""
-                        )
-                        st.rerun()
-
-        with tab_registro:
-            st.caption("Cualquier persona puede crear una cuenta. Tendrás acceso limitado.")
-            with st.form("form_registro"):
-                nuevo_usuario = st.text_input("Nuevo usuario")
-                nueva_contrasena = st.text_input("Contraseña (mínimo 8 caracteres)", type="password")
-                confirmar = st.text_input("Confirmar contraseña", type="password")
-                submit_registro = st.form_submit_button("Crear cuenta", use_container_width=True)
-            if submit_registro:
-                if nueva_contrasena != confirmar:
-                    st.warning("Las contraseñas no coinciden.")
-                else:
-                    ok_reg, msg_reg = registrar_usuario(nuevo_usuario, nueva_contrasena)
-                    (st.success if ok_reg else st.error)(msg_reg)
-else:
-    # Menú principal disponible después de iniciar sesión.
-    if st.sidebar.button("Cerrar sesión", use_container_width=True):
-        st.session_state.autenticado = False
-        st.session_state.usuario = ""
-        st.session_state.contrasena = ""
-        st.session_state.rol = ""
-        st.session_state.confirmar_eliminacion_id = None
-        st.session_state.mensaje_flash = None
-        st.rerun()
-
-    es_admin = st.session_state.rol == "admin"
-    st.sidebar.markdown(
-        f"👤 **Usuario activo:** `{st.session_state.usuario}` "
-        f"({'Administrador' if es_admin else 'Usuario'})"
-    )
-    st.title("🐶 Sistema de Gestión - Refugio de Animales 🐾")
-    opciones_menu = (
-        [
-            "Registrar Mascota",
-            "Consultar Mascotas",
-            "Editar / Eliminar",
-            "Solicitudes de Adopción",
-            "Historial Médico",
-            "Carnet Digital",
-            "Donantes",
-            "Padrinos",
-            "Citas",
-        ]
-        if es_admin
-        # Usuarios registrados: solo estas opciones (el resto no se muestra).
-        else ["Consultar Mascotas", "Solicitudes de Adopción", "Carnet Digital", "Citas"]
-    )
-    menu = st.sidebar.selectbox("Menú de opciones", opciones_menu)
-
-    if st.session_state.mensaje_flash:
-        tipo_flash, texto_flash = st.session_state.mensaje_flash
-        if hasattr(st, tipo_flash):
-            getattr(st, tipo_flash)(texto_flash)
-        else:
-            st.info(texto_flash)
-        st.session_state.mensaje_flash = None
-
-    anio_actual = datetime.date.today().year
-
-    # Formulario para crear un registro de mascota con catálogos, año de nacimiento y foto.
-    if menu == "Registrar Mascota":
-        st.subheader("📄 Registrar una nueva mascota")
-        ok_cat, catalogos = ejecutar_bd(obtener_catalogos, "No se pudieron cargar los catálogos")
-        especies_cat, razas_por_esp, estados_cat = catalogos if ok_cat else (
-            ["PERRO", "GATO", "OTRO"],
-            {"PERRO": ["Mestizo"], "GATO": ["Mestizo"], "OTRO": ["Mestizo"]},
-            ["DISPONIBLE", "EN PROCESO", "ADOPTADO", "NO DISPONIBLE"],
-        )
-
-        # Selector fuera del form para que la raza cambie según la especie elegida.
-        col_esp, col_esp_extra = st.columns(2)
-        especie_sel = col_esp.selectbox("Especie (catálogo)", especies_cat)
-        razas_disponibles = list(dict.fromkeys(razas_por_esp.get(especie_sel, ["Mestizo"]) + ["Mestizo"]))
-
-        with st.form("form_registro_mascota"):
-            col_izq, col_der = st.columns([1.5, 1])
-
-            with col_izq:
-                nombre = st.text_input("Nombre de la mascota")
-                c1, c2 = st.columns(2)
-                raza = c1.selectbox("Raza (catálogo)", razas_disponibles)
-                anio_nacimiento = c2.number_input(
-                    "Año de nacimiento",
-                    min_value=anio_actual - 25,
-                    max_value=anio_actual,
-                    value=anio_actual - 1,
-                    step=1,
-                )
-                estado_salud = st.text_input("Estado de salud", value="En evaluación")
-                estado_adopcion = st.selectbox("Estado de adopción (catálogo)", estados_cat)
-
-            with col_der:
-                foto_archivo = st.file_uploader(
-                    "Fotografía de la mascota",
-                    type=["jpg", "jpeg", "png"],
-                )
-                if foto_archivo:
-                    st.image(foto_archivo, caption="Vista previa", use_container_width=True)
-
-            submit_button = st.form_submit_button("Guardar registro", use_container_width=True)
 
         if submit_button:
             if not nombre.strip():
@@ -1402,7 +1267,14 @@ else:
             st.dataframe(
                 pd.DataFrame(
                     citas_lista,
-                    columns=["ID", "Mascota", "Fecha y hora", "Motivo", "Estado", "Solicitante"],
+                    columns=[
+                        "ID",
+                        "Mascota",
+                        "Fecha y hora",
+                        "Motivo",
+                        "Estado",
+                        "Solicitante",
+                    ],
                 ),
                 use_container_width=True,
                 hide_index=True,
@@ -1429,7 +1301,9 @@ else:
                         cancelar = st.form_submit_button("Cancelar cita")
                     if cancelar:
                         ok_cc, _ = ejecutar_bd(
-                            lambda c: cancelar_cita(c, cita_cancel, st.session_state.usuario),
+                            lambda c: cancelar_cita(
+                                c, cita_cancel, st.session_state.usuario
+                            ),
                             "No se pudo cancelar la cita",
                         )
                         if ok_cc:
